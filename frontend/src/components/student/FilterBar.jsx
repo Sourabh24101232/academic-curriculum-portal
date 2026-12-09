@@ -1,5 +1,6 @@
 import React from 'react';
 import { RotateCcw, Filter } from 'lucide-react';
+import { normalizeBatch, normalizeBatchList } from '../../utils/batchFormat';
 
 /**
  * Institutional Default Academic Constants
@@ -47,13 +48,13 @@ const FilterBar = ({
   isLoading = false
 }) => {
   const programmes = options.programmes || DEFAULT_PROGRAMMES;
-  const batches = options.batches || DEFAULT_BATCHES;
+  const batches = normalizeBatchList(options.batches || DEFAULT_BATCHES);
   const branches = options.branches || DEFAULT_BRANCHES;
   const semesters = options.semesters || DEFAULT_SEMESTERS;
 
   const currentFilters = {
     programme: filters?.programme || '',
-    batch: filters?.batch || '',
+    batch: normalizeBatch(filters?.batch || ''),
     branch: filters?.branch || '',
     semester: filters?.semester || ''
   };

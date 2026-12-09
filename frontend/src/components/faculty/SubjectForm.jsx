@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { adminApi } from '../../services/api';
 import { formatPastedText } from '../../utils/pasteSpacing';
+import { normalizeBatch } from '../../utils/batchFormat';
 
 const DEFAULT_PROGRAMMES = ['BTech', 'MTech', 'PhD'];
 const DEFAULT_BATCHES = [
@@ -389,7 +390,7 @@ const SubjectForm = ({
     courseCode: initialData.courseCode || '',
     courseName: initialData.courseName || '',
     programme: initialData.programme || 'BTech',
-    batch: initialData.batch || '2024 - 2028',
+    batch: normalizeBatch(initialData.batch) || '2024 - 2028',
     branch: initialData.branch || 'CSE',
     branches: Array.isArray(initialData.branches)
       ? initialData.branches
@@ -424,7 +425,7 @@ const SubjectForm = ({
         courseCode: initialData.courseCode || '',
         courseName: initialData.courseName || '',
         programme: initialData.programme || 'BTech',
-        batch: initialData.batch || '2024 - 2028',
+        batch: normalizeBatch(initialData.batch) || '2024 - 2028',
         branch: initialData.branch || 'CSE',
         branches: Array.isArray(initialData.branches)
           ? initialData.branches
@@ -616,6 +617,7 @@ const SubjectForm = ({
         ...formData,
         courseCode: formData.courseCode.trim().toUpperCase(),
         courseName: formData.courseName.trim(),
+        batch: normalizeBatch(formData.batch),
         branch: selectedBranches[0],
         semester: selectedSemesters[0],
         branches: selectedBranches,

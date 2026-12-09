@@ -2,6 +2,7 @@ import * as XLSX from 'xlsx';
 import prisma from '../config/prisma.js';
 import { PROGRAMMES, COURSE_TYPES } from '../config/constants.js';
 import { parseModuleSyllabus } from '../utils/moduleParser.js';
+import { normalizeBatch, getBatchQueryVariantsForList } from '../utils/batchNormalizer.js';
 import AppError from '../utils/AppError.js';
 
 /**
@@ -34,6 +35,26 @@ const parseMultiValueField = (rawValue) => {
     }
   }
   return values;
+};
+
+/**
+ * Splits a comma-separated batch cell string and normalizes each batch to "YYYY - YYYY",
+ * deduplicating equivalent representations (e.g. "2026-2030" and "2026 - 2030").
+ */
+const parseNormalizedBatchField = (rawValue) => {
+  const rawParts = parseMultiValueField(rawValue);
+  const seen = new Set();
+  const normalizedBatches = [];
+  for (const part of rawParts) {
+    const normalized = normalizeBatch(part);
+    if (!normalized) continue;
+    const key = normalized.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      normalizedBatches.push(normalized);
+    }
+  }
+  return normalizedBatches;
 };
 
 /**
@@ -240,7 +261,7 @@ export const parseAndValidateExcelBuffer = async (buffer) => {
     const rawBatch = getVal(['batch', 'batches', 'academic_batch', 'academic_batches']);
     const rawBranch = getVal(['branch', 'branches', 'department', 'dept']);
     const rawSemester = getVal(['semester', 'semesters', 'sem']);
-    const batches = parseMultiValueField(rawBatch);
+    const batches = parseNormalizedBatchField(rawBatch);
     const branches = parseMultiValueField(rawBranch);
     const semesters = parseMultiValueField(rawSemester);
     const batch = batches.join(', ');
@@ -351,11 +372,12 @@ export const parseAndValidateExcelBuffer = async (buffer) => {
       }
 
       // Check existing offerings in MySQL database
+      const batchVariants = getBatchQueryVariantsForList(batches);
       const existingInDb = await prisma.courseOffering.findMany({
         where: {
           courseCode,
           programme,
-          batch: { in: batches }
+          batch: batchVariants.length > 1 ? { in: batchVariants } : { in: batches }
         },
         select: {
           id: true,
@@ -372,7 +394,7 @@ export const parseAndValidateExcelBuffer = async (buffer) => {
         const existingLocations = existingInDb
           .map((r) =>
             batches.length > 1
-              ? `${r.batch} ${r.branch} (${r.semester})`
+              ? `${normalizeBatch(r.batch)} ${r.branch} (${r.semester})`
               : `${r.branch} (${r.semester})`
           )
           .join(', ');
@@ -504,8 +526,8 @@ export const commitBulkImport = async ({
       const programme = String(row.programme || '').trim();
       const targetBatches =
         Array.isArray(row.batches) && row.batches.length > 0
-          ? parseMultiValueField(row.batches.join(','))
-          : parseMultiValueField(String(row.batch || row.academic_batch || ''));
+          ? parseNormalizedBatchField(row.batches.join(','))
+          : parseNormalizedBatchField(String(row.batch || row.academic_batch || ''));
       const targetBranches =
         Array.isArray(row.branches) && row.branches.length > 0
           ? parseMultiValueField(row.branches.join(','))
@@ -547,11 +569,12 @@ export const commitBulkImport = async ({
       }
 
       if (existingRecords.length === 0 && courseCode && programme && targetBatches.length > 0) {
+        const batchVariants = getBatchQueryVariantsForList(targetBatches);
         existingRecords = await tx.courseOffering.findMany({
           where: {
             courseCode,
             programme,
-            batch: { in: targetBatches }
+            batch: batchVariants.length > 1 ? { in: batchVariants } : { in: targetBatches }
           }
         });
       }
@@ -574,12 +597,16 @@ export const commitBulkImport = async ({
 
           const existingKeySet = new Set();
           for (const existingRecord of existingRecords) {
+            const normalizedExistingBatch = normalizeBatch(existingRecord.batch);
             await tx.courseOffering.update({
               where: { id: existingRecord.id },
-              data: sharedUpdateData
+              data: {
+                ...sharedUpdateData,
+                batch: normalizedExistingBatch
+              }
             });
             existingKeySet.add(
-              `${String(existingRecord.batch || '').toLowerCase()}___${String(existingRecord.branch || '').toLowerCase()}___${String(existingRecord.semester || '').toLowerCase()}`
+              `${normalizedExistingBatch.toLowerCase()}___${String(existingRecord.branch || '').toLowerCase()}___${String(existingRecord.semester || '').toLowerCase()}`
             );
             updatedCount++;
           }

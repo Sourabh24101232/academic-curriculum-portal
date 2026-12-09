@@ -3,6 +3,7 @@ import prisma from '../config/prisma.js';
 import AppError from '../utils/AppError.js';
 import storageService from '../services/storageService.js';
 import { generateSyllabiArchive } from '../services/zipService.js';
+import { normalizeBatch, getBatchQueryVariants } from '../utils/batchNormalizer.js';
 import { PROGRAMMES, ALL_SEMESTERS_LABEL } from '../config/constants.js';
 
 /**
@@ -155,8 +156,11 @@ export const downloadAllSyllabiZip = async (req, res, next) => {
       programme: cleanProgramme
     };
 
+    let normalizedBatch;
     if (batch && typeof batch === 'string' && batch.trim() !== '') {
-      whereClause.batch = batch.trim();
+      normalizedBatch = normalizeBatch(batch);
+      const batchVariants = getBatchQueryVariants(normalizedBatch);
+      whereClause.batch = batchVariants.length > 1 ? { in: batchVariants } : normalizedBatch;
     }
 
     if (branch && typeof branch === 'string' && branch.trim() !== '') {
@@ -207,7 +211,7 @@ export const downloadAllSyllabiZip = async (req, res, next) => {
       courses,
       filterParams: {
         programme: cleanProgramme,
-        batch: whereClause.batch,
+        batch: normalizedBatch,
         branch: whereClause.branch,
         semester: semester || 'All Semesters'
       }

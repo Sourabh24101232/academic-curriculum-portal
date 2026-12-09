@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import ModuleTable from '../../components/student/ModuleTable';
 import { publicApi } from '../../services/api';
+import { normalizeBatch } from '../../utils/batchFormat';
 import {
   ArrowLeft,
   Download,
@@ -22,7 +23,7 @@ import {
  */
 export const formatMetadataLine = (course) => {
   if (!course) return '';
-  const batch = course.batch || 'N/A';
+  const batch = normalizeBatch(course.batch) || 'N/A';
   const semester = course.semester ? course.semester.replace(/Semester\s*/i, '') : 'N/A';
   const l = course.creditsBreakdown?.lecture ?? course.lecture ?? 0;
   const t = course.creditsBreakdown?.tutorial ?? course.tutorial ?? 0;

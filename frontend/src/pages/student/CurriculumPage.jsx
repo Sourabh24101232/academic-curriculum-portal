@@ -4,6 +4,7 @@ import FilterBar from '../../components/student/FilterBar';
 import CurriculumTable from '../../components/student/CurriculumTable';
 import { useFilterHistory } from '../../hooks/useFilterHistory';
 import { publicApi, apiClient } from '../../services/api';
+import { normalizeBatchList } from '../../utils/batchFormat';
 import { GraduationCap, Loader2, AlertCircle, Info, Sparkles, Home, ChevronRight } from 'lucide-react';
 
 /**
@@ -55,7 +56,7 @@ const CurriculumPage = () => {
         if (isMounted && data) {
           setFilterOptions({
             programmes: ['BTech', 'MTech', 'PhD'],
-            batches: data.batches || [],
+            batches: normalizeBatchList(data.batches || []),
             branches: data.branches || [],
             semesters: data.semesters || []
           });

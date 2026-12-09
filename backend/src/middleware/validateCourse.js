@@ -1,5 +1,6 @@
 import AppError from '../utils/AppError.js';
 import { parseModuleSyllabus } from '../utils/moduleParser.js';
+import { normalizeBatch } from '../utils/batchNormalizer.js';
 import { PROGRAMMES, COURSE_TYPES } from '../config/constants.js';
 
 const CREDIT_FIELDS = ['lecture', 'tutorial', 'practical', 'credits'];
@@ -142,7 +143,7 @@ export const validateCoursePayload = (req, res, next) => {
   req.body.courseCode = courseCode.trim();
   req.body.courseName = courseName.trim();
   req.body.programme = programme.trim();
-  req.body.batch = batch.trim();
+  req.body.batch = normalizeBatch(batch);
   req.body.branches = parsedBranches.values;
   req.body.branch = parsedBranches.values[0];
   req.body.semesters = parsedSemesters.values;

@@ -4,6 +4,7 @@ import { ArrowLeft, LogOut, Plus, Filter, RotateCcw, AlertCircle, CheckCircle2 }
 import { useAuth } from '../../context/AuthContext';
 import { adminApi, publicApi } from '../../services/api';
 import FacultyCourseTable from '../../components/faculty/FacultyCourseTable';
+import { normalizeBatch, normalizeBatchList } from '../../utils/batchFormat';
 
 const DEFAULT_PROGRAMMES = ['BTech', 'MTech', 'PhD'];
 const DEFAULT_BATCHES = [
@@ -45,7 +46,7 @@ const getInitialFacultyFilters = () => {
       if (parsed && typeof parsed === 'object') {
         return {
           programme: parsed.programme !== undefined ? parsed.programme : DEFAULT_FACULTY_FILTERS.programme,
-          batch: parsed.batch !== undefined ? parsed.batch : DEFAULT_FACULTY_FILTERS.batch,
+          batch: parsed.batch !== undefined ? normalizeBatch(parsed.batch) : DEFAULT_FACULTY_FILTERS.batch,
           branch: parsed.branch !== undefined ? parsed.branch : DEFAULT_FACULTY_FILTERS.branch,
           semester: parsed.semester !== undefined ? parsed.semester : DEFAULT_FACULTY_FILTERS.semester
         };
@@ -122,7 +123,7 @@ const ManageCoursesPage = () => {
         if (isMounted && data) {
           setFilterOptions((prev) => ({
             ...prev,
-            batches: data.batches?.length ? data.batches : DEFAULT_BATCHES,
+            batches: data.batches?.length ? normalizeBatchList(data.batches) : DEFAULT_BATCHES,
             branches: data.branches?.length ? data.branches : DEFAULT_BRANCHES,
             semesters: data.semesters?.length ? data.semesters : DEFAULT_SEMESTERS
           }));

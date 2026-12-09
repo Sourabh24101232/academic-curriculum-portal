@@ -1,6 +1,7 @@
 import prisma from '../config/prisma.js';
 import AppError from '../utils/AppError.js';
 import { parseModuleSyllabus } from '../utils/moduleParser.js';
+import { normalizeBatch, getBatchQueryVariants } from '../utils/batchNormalizer.js';
 import {
   PROGRAMMES,
   PROGRAMME_BATCHES,
@@ -47,8 +48,8 @@ export const getFilterOptions = async (req, res, next) => {
       orderBy: { batch: 'desc' }
     });
 
-    const dbBatches = distinctBatchRecords.map((r) => r.batch);
-    const configuredBatches = PROGRAMME_BATCHES[cleanProgramme] || [];
+    const dbBatches = distinctBatchRecords.map((r) => normalizeBatch(r.batch)).filter(Boolean);
+    const configuredBatches = (PROGRAMME_BATCHES[cleanProgramme] || []).map(normalizeBatch).filter(Boolean);
 
     // Merge configured batches with any distinct DB batches (sorted descending)
     const batchSet = new Set([...configuredBatches, ...dbBatches]);
@@ -99,7 +100,8 @@ export const getCourses = async (req, res, next) => {
     };
 
     if (batch && typeof batch === 'string' && batch.trim() !== '') {
-      whereClause.batch = batch.trim();
+      const batchVariants = getBatchQueryVariants(batch);
+      whereClause.batch = batchVariants.length > 1 ? { in: batchVariants } : normalizeBatch(batch);
     }
 
     if (branch && typeof branch === 'string' && branch.trim() !== '') {
@@ -148,7 +150,7 @@ export const getCourses = async (req, res, next) => {
       courseCode: c.courseCode,
       courseName: c.courseName,
       programme: c.programme,
-      batch: c.batch,
+      batch: normalizeBatch(c.batch),
       branch: c.branch,
       semester: c.semester,
       courseType: c.courseType,
@@ -220,7 +222,7 @@ export const getCourseDetails = async (req, res, next) => {
         courseCode: course.courseCode,
         courseName: course.courseName,
         programme: course.programme,
-        batch: course.batch,
+        batch: normalizeBatch(course.batch),
         branch: course.branch,
         semester: course.semester,
         courseType: course.courseType,

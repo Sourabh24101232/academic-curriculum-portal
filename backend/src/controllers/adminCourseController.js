@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import prisma from '../config/prisma.js';
 import AppError from '../utils/AppError.js';
+import { normalizeBatch, getBatchQueryVariants } from '../utils/batchNormalizer.js';
 import { ALL_SEMESTERS_LABEL } from '../config/constants.js';
 
 /**
@@ -33,12 +34,15 @@ export const createCourse = async (req, res, next) => {
     const targetSemesters =
       Array.isArray(semesters) && semesters.length > 0 ? semesters : [semester];
 
+    const normalizedBatch = normalizeBatch(batch);
+    const batchVariants = getBatchQueryVariants(normalizedBatch);
+
     // Enforce uniqueness per (courseCode + programme + batch) to prevent duplicate syllabus uploads
     const existingOfferings = await prisma.courseOffering.findMany({
       where: {
         courseCode,
         programme,
-        batch
+        batch: batchVariants.length > 1 ? { in: batchVariants } : normalizedBatch
       },
       select: {
         id: true,
@@ -53,7 +57,7 @@ export const createCourse = async (req, res, next) => {
         .join(', ');
       return next(
         new AppError(
-          `Duplicate syllabus upload blocked: Course code "${courseCode}" already exists for ${programme} (${batch}) in ${existingList}.`,
+          `Duplicate syllabus upload blocked: Course code "${courseCode}" already exists for ${programme} (${normalizedBatch}) in ${existingList}.`,
           409
         )
       );
@@ -68,7 +72,7 @@ export const createCourse = async (req, res, next) => {
               courseCode,
               courseName,
               programme,
-              batch,
+              batch: normalizedBatch,
               branch: targetBranch,
               semester: targetSemester,
               courseType,
@@ -117,7 +121,8 @@ export const getAdminCourses = async (req, res, next) => {
     }
 
     if (batch && typeof batch === 'string' && batch.trim() !== '') {
-      whereClause.batch = batch.trim();
+      const batchVariants = getBatchQueryVariants(batch);
+      whereClause.batch = batchVariants.length > 1 ? { in: batchVariants } : normalizeBatch(batch);
     }
 
     if (branch && typeof branch === 'string' && branch.trim() !== '') {
@@ -165,7 +170,7 @@ export const getAdminCourses = async (req, res, next) => {
       courseCode: c.courseCode,
       courseName: c.courseName,
       programme: c.programme,
-      batch: c.batch,
+      batch: normalizeBatch(c.batch),
       branch: c.branch,
       semester: c.semester,
       courseType: c.courseType,
@@ -225,7 +230,7 @@ export const getCourseForEdit = async (req, res, next) => {
         courseCode: course.courseCode,
         courseName: course.courseName,
         programme: course.programme,
-        batch: course.batch,
+        batch: normalizeBatch(course.batch),
         branch: course.branch,
         semester: course.semester,
         courseType: course.courseType,
@@ -307,7 +312,7 @@ export const updateCourse = async (req, res, next) => {
         courseCode,
         courseName,
         programme,
-        batch,
+        batch: normalizeBatch(batch),
         branch,
         semester,
         courseType,

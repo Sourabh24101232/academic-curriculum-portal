@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { Download, Loader2, FileText, BookOpen } from 'lucide-react';
+import { normalizeBatch } from '../../utils/batchFormat';
 
 /**
  * Format active filters into an institutional summary line:
@@ -23,7 +24,7 @@ export const formatSummaryLine = (filters = {}) => {
   }
 
   if (filters.batch && filters.batch.trim() !== '') {
-    parts.push(`Batch ${filters.batch}`);
+    parts.push(`Batch ${normalizeBatch(filters.batch)}`);
   }
 
   return parts.length > 0 ? parts.join(' · ') : 'All Curriculum Courses';

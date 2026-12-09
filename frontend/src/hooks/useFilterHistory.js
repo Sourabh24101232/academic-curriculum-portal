@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { normalizeBatch } from '../utils/batchFormat.js';
 
 export const FILTER_STORAGE_KEY = 'iiitbh_student_filters';
 
@@ -13,21 +14,26 @@ export const DEFAULT_FILTERS = Object.freeze({
  * Helper to safely read from localStorage
  */
 const getSavedFilters = (initialOverrides = {}) => {
+  const defaultWithOverrides = {
+    ...DEFAULT_FILTERS,
+    ...initialOverrides,
+    batch: normalizeBatch(initialOverrides.batch ?? DEFAULT_FILTERS.batch)
+  };
   if (typeof window === 'undefined' || !window.localStorage) {
-    return { filters: { ...DEFAULT_FILTERS, ...initialOverrides }, hasSaved: false };
+    return { filters: defaultWithOverrides, hasSaved: false };
   }
 
   try {
     const raw = window.localStorage.getItem(FILTER_STORAGE_KEY);
     if (!raw) {
-      return { filters: { ...DEFAULT_FILTERS, ...initialOverrides }, hasSaved: false };
+      return { filters: defaultWithOverrides, hasSaved: false };
     }
 
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object') {
       const merged = {
         programme: parsed.programme || '',
-        batch: parsed.batch || '',
+        batch: normalizeBatch(parsed.batch || ''),
         branch: parsed.branch || '',
         semester: parsed.semester || ''
       };
@@ -42,7 +48,7 @@ const getSavedFilters = (initialOverrides = {}) => {
     console.warn('[useFilterHistory] Failed to parse saved filters from localStorage:', err);
   }
 
-  return { filters: { ...DEFAULT_FILTERS, ...initialOverrides }, hasSaved: false };
+  return { filters: defaultWithOverrides, hasSaved: false };
 };
 
 /**
@@ -93,7 +99,7 @@ export const useFilterHistory = (initialOverrides = {}) => {
       const next = typeof updater === 'function' ? updater(prev) : updater;
       return {
         programme: next?.programme || '',
-        batch: next?.batch || '',
+        batch: normalizeBatch(next?.batch || ''),
         branch: next?.branch || '',
         semester: next?.semester || ''
       };
