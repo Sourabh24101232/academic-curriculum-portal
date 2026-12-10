@@ -14,12 +14,13 @@ dist/
 build/
 
 # Uploads and generated files
-uploads/
-backend/uploads/syllabi/*
-!backend/uploads/syllabi/.gitkeep
+/uploads/
 backend/uploads/temp/*
 !backend/uploads/temp/.gitkeep
+backend/uploads/templates/*
+!backend/uploads/templates/.gitkeep
 *.pdf
+!backend/uploads/syllabi/*.pdf
 *.zip
 
 # Logs & local databases

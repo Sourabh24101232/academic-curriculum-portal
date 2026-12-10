@@ -4,6 +4,53 @@ import storageService from '../src/services/storageService.js';
 import { DEFAULT_ADMIN_EMAIL, DEFAULT_ADMIN_PASSWORD } from '../src/config/env.js';
 
 /**
+ * Builds a minimal valid PDF buffer for seeded sample courses.
+ */
+function buildSamplePdfBuffer(course) {
+  const pdfLines = [
+    '%PDF-1.4',
+    '1 0 obj',
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    'endobj',
+    '2 0 obj',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    'endobj',
+    '3 0 obj',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>',
+    'endobj',
+    '4 0 obj',
+    '<< /Length 200 >>',
+    'stream',
+    'BT',
+    '/Helvetica 16 Tf',
+    '50 720 Td',
+    '(Indian Institute of Information Technology Bhagalpur) Tj',
+    '/Helvetica 14 Tf',
+    '0 -30 Td',
+    `(${course.courseCode} - ${course.courseName} Syllabus) Tj`,
+    '/Helvetica 11 Tf',
+    '0 -25 Td',
+    `(Programme: ${course.programme} | Batch: ${course.batch} | Branch: ${course.branch} | Semester: ${course.semester}) Tj`,
+    'ET',
+    'endstream',
+    'endobj',
+    'xref',
+    '0 5',
+    '0000000000 65535 f ',
+    '0000000009 00000 n ',
+    '0000000058 00000 n ',
+    '0000000115 00000 n ',
+    '0000000206 00000 n ',
+    'trailer',
+    '<< /Size 5 /Root 1 0 R >>',
+    'startxref',
+    '450',
+    '%%EOF'
+  ];
+  return Buffer.from(pdfLines.join('\n'));
+}
+
+/**
  * Database Seeder for IIIT Bhagalpur Curriculum Portal
  * Seeds the single faculty admin account and initial course offerings.
  */
@@ -91,62 +138,60 @@ async function main() {
       console.log(`[SEED] Updated course offering syllabus: ${course.courseCode} - ${course.courseName}`);
     }
 
-    // Ensure authentic syllabus PDF is attached
+    // Ensure authentic syllabus PDF is attached and storagePath is normalized with forward slashes
+    const filename = `${course.courseCode}_Syllabus.pdf`;
+
     if (!targetCourse.document) {
-      const pdfLines = [
-        '%PDF-1.4',
-        '1 0 obj',
-        '<< /Type /Catalog /Pages 2 0 R >>',
-        'endobj',
-        '2 0 obj',
-        '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-        'endobj',
-        '3 0 obj',
-        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>',
-        'endobj',
-        '4 0 obj',
-        '<< /Length 200 >>',
-        'stream',
-        'BT',
-        '/Helvetica 16 Tf',
-        '50 720 Td',
-        '(Indian Institute of Information Technology Bhagalpur) Tj',
-        '/Helvetica 14 Tf',
-        '0 -30 Td',
-        `(${course.courseCode} - ${course.courseName} Syllabus) Tj`,
-        '/Helvetica 11 Tf',
-        '0 -25 Td',
-        `(Programme: ${course.programme} | Batch: ${course.batch} | Branch: ${course.branch} | Semester: ${course.semester}) Tj`,
-        'ET',
-        'endstream',
-        'endobj',
-        'xref',
-        '0 5',
-        '0000000000 65535 f ',
-        '0000000009 00000 n ',
-        '0000000058 00000 n ',
-        '0000000115 00000 n ',
-        '0000000206 00000 n ',
-        'trailer',
-        '<< /Size 5 /Root 1 0 R >>',
-        'startxref',
-        '450',
-        '%%EOF'
-      ];
-      const buffer = Buffer.from(pdfLines.join('\n'));
-      const filename = `${course.courseCode}_Syllabus.pdf`;
+      const buffer = buildSamplePdfBuffer(course);
       const saved = storageService.saveFile(buffer, filename);
+      const normalizedStoragePath = saved.storagePath.replace(/\\/g, '/');
+
       await prisma.courseDocument.create({
         data: {
           courseOfferingId: targetCourse.id,
           originalFilename: filename,
-          storagePath: saved.storagePath,
+          storagePath: normalizedStoragePath,
           mimeType: 'application/pdf',
           size: saved.size,
           checksum: saved.checksum
         }
       });
       console.log(`[SEED] Attached official syllabus PDF: ${filename}`);
+    } else {
+      let existingFileFound = false;
+      try {
+        storageService.getFilePath(targetCourse.document.storagePath);
+        existingFileFound = true;
+      } catch {
+        existingFileFound = false;
+      }
+
+      if (existingFileFound) {
+        const portablePath = storageService.toPortableStoragePath(targetCourse.document.storagePath);
+        if (targetCourse.document.storagePath !== portablePath) {
+          await prisma.courseDocument.update({
+            where: { id: targetCourse.document.id },
+            data: { storagePath: portablePath }
+          });
+          console.log(`[SEED] Normalized storagePath for ${course.courseCode}: ${portablePath}`);
+        }
+      } else {
+        const buffer = buildSamplePdfBuffer(course);
+        const saved = storageService.saveFile(buffer, filename);
+        const normalizedStoragePath = saved.storagePath.replace(/\\/g, '/');
+
+        await prisma.courseDocument.update({
+          where: { id: targetCourse.document.id },
+          data: {
+            originalFilename: filename,
+            storagePath: normalizedStoragePath,
+            mimeType: 'application/pdf',
+            size: saved.size,
+            checksum: saved.checksum
+          }
+        });
+        console.log(`[SEED] Regenerated missing syllabus PDF on disk: ${filename}`);
+      }
     }
   }
 

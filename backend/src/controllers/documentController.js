@@ -109,8 +109,9 @@ export const streamCoursePdf = async (req, res, next) => {
       return next(new AppError('No official PDF syllabus available for this course.', 404));
     }
 
-    // Validate path traversal security and physical existence
-    const safeFilePath = storageService.getFilePath(document.storagePath);
+    // Normalize cross-platform separators and validate path traversal security & physical existence
+    const normalizedStoragePath = document.storagePath.replace(/\\/g, '/');
+    const safeFilePath = storageService.getFilePath(normalizedStoragePath);
 
     res.setHeader('Content-Type', document.mimeType || 'application/pdf');
     res.setHeader(

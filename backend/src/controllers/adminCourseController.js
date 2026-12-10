@@ -1,6 +1,6 @@
-import fs from 'node:fs';
 import prisma from '../config/prisma.js';
 import AppError from '../utils/AppError.js';
+import storageService from '../services/storageService.js';
 import { normalizeBatch, getBatchQueryVariants } from '../utils/batchNormalizer.js';
 import { ALL_SEMESTERS_LABEL } from '../config/constants.js';
 
@@ -361,9 +361,9 @@ export const deleteCourse = async (req, res, next) => {
     }
 
     // Safely delete physical PDF file if present on disk
-    if (course.document?.storagePath && fs.existsSync(course.document.storagePath)) {
+    if (course.document?.storagePath) {
       try {
-        fs.unlinkSync(course.document.storagePath);
+        storageService.deleteFile(course.document.storagePath);
       } catch (fileErr) {
         console.error(`[WARNING] Failed to remove physical PDF file: ${course.document.storagePath}`, fileErr);
       }
