@@ -12,6 +12,7 @@ import AppError from './utils/AppError.js';
 import errorHandler from './middleware/errorHandler.js';
 
 const app = express();
+app.set('trust proxy', 1);
 
 // 1. Security HTTP headers
 app.use(helmet());
