@@ -23,9 +23,11 @@ const test = (name, fn) => {
   }
 };
 
-test('normalizes hyphen without spaces (2026-2030 -> 2026 - 2030)', () => {
+test('normalizes hyphen without spaces (2026-2030 -> 2026 - 2030) and short end year (2025-29 -> 2025 - 2029)', () => {
   assert.strictEqual(normalizeBatch('2026-2030'), '2026 - 2030');
   assert.strictEqual(normalizeBatch('2025-2029'), '2025 - 2029');
+  assert.strictEqual(normalizeBatch('2025-29'), '2025 - 2029');
+  assert.strictEqual(normalizeBatch('2026 - 30'), '2026 - 2030');
 });
 
 test('normalizes asymmetric spacing, extra spaces, and unicode dashes', () => {

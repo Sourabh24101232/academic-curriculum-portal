@@ -2,8 +2,21 @@ import * as XLSX from 'xlsx';
 import prisma from '../config/prisma.js';
 import { PROGRAMMES, COURSE_TYPES } from '../config/constants.js';
 import { parseModuleSyllabus } from '../utils/moduleParser.js';
-import { normalizeBatch, getBatchQueryVariantsForList } from '../utils/batchNormalizer.js';
+import { normalizeBatch } from '../utils/batchNormalizer.js';
 import AppError from '../utils/AppError.js';
+
+/**
+ * Builds a normalized composite key for duplicate detection across
+ * (courseCode + programme + batch), ignoring case, extra spaces, and batch hyphen formatting.
+ */
+const buildOfferingDuplicateKey = (courseCode, programme, batch) =>
+  `${String(courseCode || '').trim().toUpperCase()}|||${String(programme || '').trim().toUpperCase()}|||${normalizeBatch(batch).toUpperCase()}`;
+
+/**
+ * Builds a normalized tuple key for (batch + branch + semester) matching during bulk updates.
+ */
+const buildTupleKey = (batch, branch, semester) =>
+  `${normalizeBatch(batch).toUpperCase()}|||${String(branch || '').trim().toUpperCase()}|||${String(semester || '').trim().toUpperCase()}`;
 
 /**
  * Validates that a credit value is a strict non-negative integer.
@@ -170,7 +183,7 @@ export const generateCourseTemplateBuffer = () => {
  * @param {Buffer} buffer - Binary Excel file buffer
  * @returns {Promise<Object>} Structured dry-run preview report
  */
-export const parseAndValidateExcelBuffer = async (buffer) => {
+export const parseAndValidateExcelBuffer = async (buffer, prismaClient = prisma) => {
   if (!buffer || buffer.length === 0) {
     throw new AppError('Uploaded file buffer is empty.', 400);
   }
@@ -223,6 +236,27 @@ export const parseAndValidateExcelBuffer = async (buffer) => {
   const seenInBatch = new Set();
   const validCourseTypes = Object.values(COURSE_TYPES);
 
+  // Pre-fetch existing offerings once and index by normalized (courseCode + programme + batch)
+  const existingOfferings = await prismaClient.courseOffering.findMany({
+    select: {
+      id: true,
+      courseCode: true,
+      programme: true,
+      batch: true,
+      branch: true,
+      semester: true
+    }
+  });
+
+  const existingByKey = new Map();
+  for (const record of existingOfferings) {
+    const key = buildOfferingDuplicateKey(record.courseCode, record.programme, record.batch);
+    if (!existingByKey.has(key)) {
+      existingByKey.set(key, []);
+    }
+    existingByKey.get(key).push(record);
+  }
+
   // Iterate over each data row (Row 0 is header, Row 1 in array is Row 2 in Excel)
   for (let i = 1; i < rawRows.length; i++) {
     const rawRow = rawRows[i];
@@ -257,7 +291,9 @@ export const parseAndValidateExcelBuffer = async (buffer) => {
 
     const courseCode = getVal(['course_code', 'coursecode', 'code']);
     const courseName = getVal(['course_name', 'coursename', 'title', 'name']);
-    const programme = getVal(['programme', 'program']);
+    const rawProgramme = getVal(['programme', 'program']);
+    const matchedProgramme = PROGRAMMES.find((p) => p.toLowerCase() === rawProgramme.toLowerCase());
+    const programme = matchedProgramme || rawProgramme;
     const rawBatch = getVal(['batch', 'batches', 'academic_batch', 'academic_batches']);
     const rawBranch = getVal(['branch', 'branches', 'department', 'dept']);
     const rawSemester = getVal(['semester', 'semesters', 'sem']);
@@ -356,7 +392,7 @@ export const parseAndValidateExcelBuffer = async (buffer) => {
 
     if (courseCode && programme && batches.length > 0) {
       for (const b of batches) {
-        const compositeKey = `${courseCode.toLowerCase()}___${programme.toLowerCase()}___${b.toLowerCase()}`;
+        const compositeKey = buildOfferingDuplicateKey(courseCode, programme, b);
         if (seenInBatch.has(compositeKey)) {
           isDuplicate = true;
           duplicateMessage = `Duplicate course code "${courseCode}" for ${programme} (${b}) appears multiple times in this spreadsheet.`;
@@ -366,26 +402,19 @@ export const parseAndValidateExcelBuffer = async (buffer) => {
 
       if (!isDuplicate && errors.length === 0) {
         for (const b of batches) {
-          const compositeKey = `${courseCode.toLowerCase()}___${programme.toLowerCase()}___${b.toLowerCase()}`;
-          seenInBatch.add(compositeKey);
+          seenInBatch.add(buildOfferingDuplicateKey(courseCode, programme, b));
         }
       }
 
-      // Check existing offerings in MySQL database
-      const batchVariants = getBatchQueryVariantsForList(batches);
-      const existingInDb = await prisma.courseOffering.findMany({
-        where: {
-          courseCode,
-          programme,
-          batch: batchVariants.length > 1 ? { in: batchVariants } : { in: batches }
-        },
-        select: {
-          id: true,
-          batch: true,
-          branch: true,
-          semester: true
+      // Check existing offerings in database using normalized composite keys
+      const matchedMap = new Map();
+      for (const b of batches) {
+        const matches = existingByKey.get(buildOfferingDuplicateKey(courseCode, programme, b)) || [];
+        for (const match of matches) {
+          matchedMap.set(match.id, match);
         }
-      });
+      }
+      const existingInDb = Array.from(matchedMap.values());
 
       if (existingInDb.length > 0) {
         isDuplicate = true;
@@ -469,11 +498,14 @@ export const parseAndValidateExcelBuffer = async (buffer) => {
  * @param {string} [options.importStrategy='IMPORT_VALID_ONLY'] - 'IMPORT_VALID_ONLY' or 'CANCEL_ON_ERROR'
  * @returns {Promise<Object>} Execution report { success, importedCount, updatedCount, skippedCount, failedCount }
  */
-export const commitBulkImport = async ({
-  rows,
-  duplicateAction = 'SKIP',
-  importStrategy = 'IMPORT_VALID_ONLY'
-}) => {
+export const commitBulkImport = async (
+  {
+    rows,
+    duplicateAction = 'SKIP',
+    importStrategy = 'IMPORT_VALID_ONLY'
+  },
+  prismaClient = prisma
+) => {
   if (!rows || !Array.isArray(rows) || rows.length === 0) {
     throw new AppError('No course rows provided for bulk import.', 400);
   }
@@ -514,110 +546,145 @@ export const commitBulkImport = async ({
 
   const failedCount = errorRows.length;
 
-  // Execute in atomic Prisma transaction
-  const result = await prisma.$transaction(async (tx) => {
-    let importedCount = 0;
-    let updatedCount = 0;
-    let skippedCount = 0;
+  // Execute in atomic Prisma transaction with extended timeout for cloud DB latency
+  const result = await prismaClient.$transaction(
+    async (tx) => {
+      let importedCount = 0;
+      let updatedCount = 0;
+      let skippedCount = 0;
 
-    for (const row of validRows) {
-      const courseCode = String(row.courseCode || row.course_code || '').trim();
-      const courseName = String(row.courseName || row.course_name || '').trim();
-      const programme = String(row.programme || '').trim();
-      const targetBatches =
-        Array.isArray(row.batches) && row.batches.length > 0
-          ? parseNormalizedBatchField(row.batches.join(','))
-          : parseNormalizedBatchField(String(row.batch || row.academic_batch || ''));
-      const targetBranches =
-        Array.isArray(row.branches) && row.branches.length > 0
-          ? parseMultiValueField(row.branches.join(','))
-          : parseMultiValueField(String(row.branch || ''));
-      const targetSemesters =
-        Array.isArray(row.semesters) && row.semesters.length > 0
-          ? parseMultiValueField(row.semesters.join(','))
-          : parseMultiValueField(String(row.semester || ''));
-      const courseType = String(row.courseType || row.course_type || 'CORE').toUpperCase();
-      const lecture = parseInt(row.lecture ?? 0, 10) || 0;
-      const tutorial = parseInt(row.tutorial ?? 0, 10) || 0;
-      const practical = parseInt(row.practical ?? 0, 10) || 0;
-      const credits = parseInt(row.credits ?? 0, 10) || 0;
-      const courseObjectives = String(row.courseObjectives || row.course_objectives || '').trim();
-      const moduleWiseSyllabusText = String(
-        row.moduleWiseSyllabusText || row.module_wise_syllabus || ''
-      ).trim();
-      const referenceBooksText = String(
-        row.referenceBooksText || row.reference_books || ''
-      ).trim();
-
-      if (targetBatches.length === 0 || targetBranches.length === 0 || targetSemesters.length === 0) {
-        continue;
-      }
-
-      // Find existing offerings by unique (courseCode + programme + batch)
-      let existingRecords = [];
-      if (Array.isArray(row.existingCourseIds) && row.existingCourseIds.length > 0) {
-        existingRecords = await tx.courseOffering.findMany({
-          where: { id: { in: row.existingCourseIds } }
-        });
-      } else if (row.existingCourseId) {
-        const found = await tx.courseOffering.findUnique({
-          where: { id: row.existingCourseId }
-        });
-        if (found) {
-          existingRecords = [found];
+      // Pre-fetch existing offerings once and index by ID and normalized (courseCode + programme + batch)
+      const allExisting = await tx.courseOffering.findMany({
+        select: {
+          id: true,
+          courseCode: true,
+          programme: true,
+          batch: true,
+          branch: true,
+          semester: true
         }
+      });
+
+      const existingById = new Map();
+      const existingByKey = new Map();
+      for (const rec of allExisting) {
+        existingById.set(rec.id, rec);
+        const key = buildOfferingDuplicateKey(rec.courseCode, rec.programme, rec.batch);
+        if (!existingByKey.has(key)) {
+          existingByKey.set(key, []);
+        }
+        existingByKey.get(key).push(rec);
       }
 
-      if (existingRecords.length === 0 && courseCode && programme && targetBatches.length > 0) {
-        const batchVariants = getBatchQueryVariantsForList(targetBatches);
-        existingRecords = await tx.courseOffering.findMany({
-          where: {
-            courseCode,
-            programme,
-            batch: batchVariants.length > 1 ? { in: batchVariants } : { in: targetBatches }
+      const recordsToCreate = [];
+
+      for (const row of validRows) {
+        const courseCode = String(row.courseCode || row.course_code || '').trim();
+        const courseName = String(row.courseName || row.course_name || '').trim();
+        const rawProgramme = String(row.programme || '').trim();
+        const matchedProgramme = PROGRAMMES.find(
+          (p) => p.toLowerCase() === rawProgramme.toLowerCase()
+        );
+        const programme = matchedProgramme || rawProgramme;
+        const targetBatches =
+          Array.isArray(row.batches) && row.batches.length > 0
+            ? parseNormalizedBatchField(row.batches.join(','))
+            : parseNormalizedBatchField(String(row.batch || row.academic_batch || ''));
+        const targetBranches =
+          Array.isArray(row.branches) && row.branches.length > 0
+            ? parseMultiValueField(row.branches.join(','))
+            : parseMultiValueField(String(row.branch || ''));
+        const targetSemesters =
+          Array.isArray(row.semesters) && row.semesters.length > 0
+            ? parseMultiValueField(row.semesters.join(','))
+            : parseMultiValueField(String(row.semester || ''));
+        const courseType = String(row.courseType || row.course_type || 'CORE').toUpperCase();
+        const lecture = parseInt(row.lecture ?? 0, 10) || 0;
+        const tutorial = parseInt(row.tutorial ?? 0, 10) || 0;
+        const practical = parseInt(row.practical ?? 0, 10) || 0;
+        const credits = parseInt(row.credits ?? 0, 10) || 0;
+        const courseObjectives = String(row.courseObjectives || row.course_objectives || '').trim();
+        const moduleWiseSyllabusText = String(
+          row.moduleWiseSyllabusText || row.module_wise_syllabus || ''
+        ).trim();
+        const referenceBooksText = String(
+          row.referenceBooksText || row.reference_books || ''
+        ).trim();
+
+        if (targetBatches.length === 0 || targetBranches.length === 0 || targetSemesters.length === 0) {
+          continue;
+        }
+
+        // Find existing offerings by passed IDs or normalized (courseCode + programme + batch)
+        const matchedMap = new Map();
+        if (Array.isArray(row.existingCourseIds) && row.existingCourseIds.length > 0) {
+          for (const id of row.existingCourseIds) {
+            const rec = existingById.get(id);
+            if (rec) matchedMap.set(rec.id, rec);
           }
-        });
-      }
+        } else if (row.existingCourseId) {
+          const rec = existingById.get(row.existingCourseId);
+          if (rec) matchedMap.set(rec.id, rec);
+        }
 
-      if (existingRecords.length > 0) {
-        if (normalizedDupAction === 'SKIP') {
-          skippedCount++;
-        } else if (normalizedDupAction === 'UPDATE') {
-          const sharedUpdateData = {
-            courseName,
-            courseType,
-            lecture,
-            tutorial,
-            practical,
-            credits,
-            courseObjectives,
-            moduleWiseSyllabusText,
-            referenceBooksText
-          };
+        if (matchedMap.size === 0 && courseCode && programme && targetBatches.length > 0) {
+          for (const b of targetBatches) {
+            const matches = existingByKey.get(buildOfferingDuplicateKey(courseCode, programme, b)) || [];
+            for (const match of matches) {
+              matchedMap.set(match.id, match);
+            }
+          }
+        }
 
-          const existingKeySet = new Set();
-          for (const existingRecord of existingRecords) {
-            const normalizedExistingBatch = normalizeBatch(existingRecord.batch);
-            await tx.courseOffering.update({
-              where: { id: existingRecord.id },
-              data: {
-                ...sharedUpdateData,
-                batch: normalizedExistingBatch
+        const existingRecords = Array.from(matchedMap.values());
+
+        if (existingRecords.length > 0) {
+          if (normalizedDupAction === 'SKIP') {
+            skippedCount++;
+          } else if (normalizedDupAction === 'UPDATE') {
+            const sharedUpdateData = {
+              courseName,
+              courseType,
+              lecture,
+              tutorial,
+              practical,
+              credits,
+              courseObjectives,
+              moduleWiseSyllabusText,
+              referenceBooksText
+            };
+
+            const existingKeySet = new Set();
+            const idsByNormalizedBatch = new Map();
+
+            for (const existingRecord of existingRecords) {
+              const normalizedExistingBatch = normalizeBatch(existingRecord.batch);
+              if (!idsByNormalizedBatch.has(normalizedExistingBatch)) {
+                idsByNormalizedBatch.set(normalizedExistingBatch, []);
               }
-            });
-            existingKeySet.add(
-              `${normalizedExistingBatch.toLowerCase()}___${String(existingRecord.branch || '').toLowerCase()}___${String(existingRecord.semester || '').toLowerCase()}`
-            );
-            updatedCount++;
-          }
+              idsByNormalizedBatch.get(normalizedExistingBatch).push(existingRecord.id);
+              existingKeySet.add(
+                buildTupleKey(normalizedExistingBatch, existingRecord.branch, existingRecord.semester)
+              );
+            }
 
-          for (const targetBatch of targetBatches) {
-            for (const targetBranch of targetBranches) {
-              for (const targetSemester of targetSemesters) {
-                const tupleKey = `${targetBatch.toLowerCase()}___${targetBranch.toLowerCase()}___${targetSemester.toLowerCase()}`;
-                if (!existingKeySet.has(tupleKey)) {
-                  await tx.courseOffering.create({
-                    data: {
+            for (const [normalizedExistingBatch, ids] of idsByNormalizedBatch.entries()) {
+              await tx.courseOffering.updateMany({
+                where: { id: { in: ids } },
+                data: {
+                  ...sharedUpdateData,
+                  batch: normalizedExistingBatch
+                }
+              });
+              updatedCount += ids.length;
+            }
+
+            for (const targetBatch of targetBatches) {
+              for (const targetBranch of targetBranches) {
+                for (const targetSemester of targetSemesters) {
+                  const tupleKey = buildTupleKey(targetBatch, targetBranch, targetSemester);
+                  if (!existingKeySet.has(tupleKey)) {
+                    recordsToCreate.push({
                       courseCode,
                       courseName,
                       programme,
@@ -632,20 +699,18 @@ export const commitBulkImport = async ({
                       courseObjectives,
                       moduleWiseSyllabusText,
                       referenceBooksText
-                    }
-                  });
-                  importedCount++;
+                    });
+                    importedCount++;
+                  }
                 }
               }
             }
           }
-        }
-      } else {
-        for (const targetBatch of targetBatches) {
-          for (const targetBranch of targetBranches) {
-            for (const targetSemester of targetSemesters) {
-              await tx.courseOffering.create({
-                data: {
+        } else {
+          for (const targetBatch of targetBatches) {
+            for (const targetBranch of targetBranches) {
+              for (const targetSemester of targetSemesters) {
+                recordsToCreate.push({
                   courseCode,
                   courseName,
                   programme,
@@ -660,21 +725,34 @@ export const commitBulkImport = async ({
                   courseObjectives,
                   moduleWiseSyllabusText,
                   referenceBooksText
-                }
-              });
-              importedCount++;
+                });
+                importedCount++;
+              }
             }
           }
         }
       }
-    }
 
-    return {
-      importedCount,
-      updatedCount,
-      skippedCount
-    };
-  });
+      if (recordsToCreate.length > 0) {
+        const CHUNK_SIZE = 200;
+        for (let i = 0; i < recordsToCreate.length; i += CHUNK_SIZE) {
+          await tx.courseOffering.createMany({
+            data: recordsToCreate.slice(i, i + CHUNK_SIZE)
+          });
+        }
+      }
+
+      return {
+        importedCount,
+        updatedCount,
+        skippedCount
+      };
+    },
+    {
+      maxWait: 10000,
+      timeout: 60000
+    }
+  );
 
   return {
     success: true,

@@ -15,6 +15,16 @@ export const normalizeBatch = (value) => {
     return `${match[1]} - ${match[2]}`;
   }
 
+  const shortMatch = trimmed.match(/^(\d{4})\s*[-–—−]\s*(\d{2})$/);
+  if (shortMatch) {
+    const startYear = shortMatch[1];
+    const startCentury = parseInt(startYear.slice(0, 2), 10);
+    const startTwoDigit = parseInt(startYear.slice(2), 10);
+    const endTwoDigit = parseInt(shortMatch[2], 10);
+    const endCentury = endTwoDigit < startTwoDigit ? startCentury + 1 : startCentury;
+    return `${startYear} - ${endCentury}${shortMatch[2]}`;
+  }
+
   return trimmed;
 };
 
@@ -35,6 +45,7 @@ export const getBatchQueryVariants = (value) => {
   const match = normalized.match(/^(\d{4}) - (\d{4})$/);
   if (match) {
     const [, start, end] = match;
+    const shortEnd = end.slice(2);
     variants.add(`${start}-${end}`);
     variants.add(`${start} -${end}`);
     variants.add(`${start}- ${end}`);
@@ -42,6 +53,9 @@ export const getBatchQueryVariants = (value) => {
     variants.add(`${start}–${end}`);
     variants.add(`${start} — ${end}`);
     variants.add(`${start}—${end}`);
+    variants.add(`${start}-${shortEnd}`);
+    variants.add(`${start} - ${shortEnd}`);
+    variants.add(`${start}–${shortEnd}`);
   }
 
   return Array.from(variants);
