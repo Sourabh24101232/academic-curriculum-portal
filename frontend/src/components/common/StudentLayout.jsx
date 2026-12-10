@@ -1,6 +1,6 @@
 import React from 'react';
 import { Outlet, Link, useLocation } from 'react-router-dom';
-import { ArrowLeft, Home } from 'lucide-react';
+import { ArrowLeft, Home, UserCog } from 'lucide-react';
 import Header from './Header';
 import CampusBanner from './CampusBanner';
 import Footer from './Footer';
@@ -52,6 +52,15 @@ const StudentLayout = () => {
               <span>Go to Main Website</span>
             </a>
           )}
+
+          <Link
+            to="/faculty/login"
+            className="inline-flex items-center text-slate-900 hover:text-black transition-colors"
+            aria-label="Admin Login"
+            title="Admin Login"
+          >
+            <UserCog className="w-4 h-4" />
+          </Link>
         </div>
       </div>
 
